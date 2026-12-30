@@ -58,3 +58,7 @@ AyakoDev 仓库目前只有 `.gitignore` 被 Git 跟踪，尚无项目启动命�
 | `& $CatPy -B tests/fixtures/gesture_stub.py` | 输出 1 条固定 JSON；非测试命令 | 0 | 0.172 秒 |
 | `& $CatPy -B -m unittest discover -s tests -p test_cat_asset_gate.py -v` | 1：`test_cat_asset_gate.CatAssetGateTests.test_gesture_stub_emits_fixed_json` | 0 | 0.540 秒 |
 | 设置 `PYTHONPATH` 为 AyakoCat 主目录后，`& $CatPy -B -m unittest discover -s $CatTests -p test_initialization.py -v` | 2：`test_initialization.InitializationTests.test_config_defaults_and_validation`、`test_initialization.InitializationTests.test_core_tick_is_new_snapshot` | 0 | 0.416 秒 |
+
+## Task 3：最小骨架统一入口
+
+Task 3 已切换至最小骨架分支：`agent-service-toolkit` 的 `ag-ui-langgraph` 上游依赖在 `exclude-newer` 约束下解析失败。`ayakodev.bootstrap.build_app()` 创建 FastAPI 应用，`GET /health` 返回 `{"status":"ok"}`。上游边界见 `UPSTREAM.md`。
