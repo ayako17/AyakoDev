@@ -1,17 +1,51 @@
 """Minimal test execution graph with an evidence gate and bounded retries."""
 
+from collections import Counter
 import sys
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
 
 from .cat_adapter import CatSubprocessAdapter
-from .contracts import AgentState, FaultConfig, TestResult
+from .contracts import AgentState, EvidenceCheckResult, FaultConfig, TestResult, TestStatus
 from .evidence_validator import EvidenceValidator
 
 
 DEFAULT_TEST_ID = "tests/fixtures/gesture_stub.py"
+
+
+def evaluate_regression(
+    evidence_check: EvidenceCheckResult | None,
+    selected_tests: list[str],
+    current_results: list[TestResult],
+) -> tuple[Literal["PASSED", "FAILED", "DEGRADED"], bool]:
+    """Return the current round's verdict using only validated execution evidence."""
+    degraded: tuple[Literal["DEGRADED"], bool] = ("DEGRADED", False)
+    if evidence_check is None or not evidence_check.is_valid:
+        return degraded
+    if not current_results or len(current_results) != len(selected_tests):
+        return degraded
+    if Counter(result.test_id for result in current_results) != Counter(selected_tests):
+        return degraded
+
+    execution_ids = [result.execution_id for result in current_results]
+    if any(not execution_id.strip() for execution_id in execution_ids):
+        return degraded
+    if len(set(execution_ids)) != len(execution_ids):
+        return degraded
+    if Counter(evidence_check.checked_execution_ids) != Counter(execution_ids):
+        return degraded
+    if evidence_check.missing_or_mismatched:
+        return degraded
+
+    statuses = [result.status for result in current_results]
+    if any(not isinstance(status, TestStatus) for status in statuses):
+        return degraded
+    if all(status is TestStatus.PASSED for status in statuses):
+        return "PASSED", True
+    return "FAILED", False
 
 
 def build_graph(
@@ -34,12 +68,20 @@ def build_graph(
             adapter.run_test(test_id, state["fault_config"])
             for test_id in state["selected_tests"]
         ]
-        return {"test_results": results}
+        return {"test_results": results, "current_round_results": results}
 
     def validate_evidence(state: AgentState) -> dict:
-        current_results = state["test_results"][-len(state["selected_tests"]):]
+        current_results = state["current_round_results"]
         claimed_ids = [result.execution_id for result in current_results]
-        return {"evidence_check": EvidenceValidator.validate(claimed_ids, current_results)}
+        evidence = EvidenceValidator.validate(claimed_ids, current_results)
+        verdict, regression_passed = evaluate_regression(
+            evidence, state["selected_tests"], current_results
+        )
+        return {
+            "evidence_check": evidence,
+            "verdict": verdict,
+            "regression_passed": regression_passed,
+        }
 
     def retry_or_fallback(state: AgentState) -> dict:
         return {"retry_count": state["retry_count"] + 1}
@@ -47,26 +89,39 @@ def build_graph(
     def synthesize_report(state: AgentState) -> dict:
         evidence = state["evidence_check"]
         results: list[TestResult] = state["test_results"]
+        current_results = state["current_round_results"]
+        verdict, regression_passed = evaluate_regression(
+            evidence, state["selected_tests"], current_results
+        )
         execution_ids = ", ".join(result.execution_id for result in results) or "none"
-        if evidence is not None and evidence.is_valid:
-            verified_ids = set(evidence.checked_execution_ids)
+        if verdict == "PASSED":
             outcomes = ", ".join(
                 f"{result.execution_id}={result.status.value}"
-                for result in results
-                if result.execution_id in verified_ids
+                for result in current_results
             )
             report = (
-                f"Evidence valid. Observed execution IDs: {execution_ids}. "
+                f"PASSED: evidence valid. Observed execution IDs: {execution_ids}. "
                 f"Verified outcomes: {outcomes}."
             )
+        elif verdict == "FAILED":
+            outcomes = ", ".join(
+                f"{result.execution_id}={result.status.value}"
+                for result in current_results
+            )
+            report = (
+                f"FAILED: regression tests reported failure. "
+                f"Observed execution IDs: {execution_ids}. Verified outcomes: {outcomes}."
+            )
         else:
-            reason = evidence.reason if evidence is not None else "evidence check missing"
-            report = f"DEGRADED: evidence rejected ({reason}). Observed execution IDs: {execution_ids}."
-        return {"final_answer": report}
+            report = f"DEGRADED: regression evidence rejected. Observed execution IDs: {execution_ids}."
+        return {
+            "regression_passed": regression_passed,
+            "verdict": verdict,
+            "final_answer": report,
+        }
 
     def route_after_validation(state: AgentState) -> str:
-        evidence = state["evidence_check"]
-        if evidence is not None and evidence.is_valid:
+        if state["verdict"] != "DEGRADED":
             return "synthesize_report"
         if state["retry_count"] < max_retries:
             return "retry_or_fallback"
@@ -107,7 +162,10 @@ def run_request(
         "fault_config": fault_config,
         "selected_tests": list(selected_tests) if selected_tests is not None else [],
         "test_results": [],
+        "current_round_results": [],
         "evidence_check": None,
+        "regression_passed": False,
+        "verdict": "DEGRADED",
         "final_answer": "",
         "retry_count": 0,
     }

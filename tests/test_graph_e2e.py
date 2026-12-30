@@ -22,6 +22,8 @@ def test_happy_path_returns_valid_evidence_and_execution_id() -> None:
     )
 
     assert state["evidence_check"].is_valid
+    assert state["verdict"] == "PASSED"
+    assert state["regression_passed"] is True
     assert state["retry_count"] == 0
     assert len(state["test_results"]) == 1
     result = state["test_results"][0]
@@ -38,6 +40,9 @@ def test_happy_path_returns_valid_evidence_and_execution_id() -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["evidence_check"]["is_valid"]
+    assert body["verdict"] == "PASSED"
+    assert body["regression_passed"] is True
+    assert {"evidence_check", "test_results", "retry_count", "final_answer"} <= body.keys()
     assert body["test_results"][0]["execution_id"] in body["final_answer"]
 
 
@@ -55,8 +60,10 @@ def test_bad_json_retries_then_reports_degraded_evidence() -> None:
     assert len(state["test_results"]) == 2
     assert len({result.execution_id for result in state["test_results"]}) == 2
     assert not state["evidence_check"].is_valid
+    assert state["verdict"] == "DEGRADED"
+    assert state["regression_passed"] is False
     assert "BAD_JSON marker" in state["evidence_check"].reason
     assert all(result.stdout_summary.strip() == BAD_JSON_MARKER for result in state["test_results"])
-    assert state["final_answer"].startswith("DEGRADED: evidence rejected")
+    assert state["final_answer"].startswith("DEGRADED: regression evidence rejected")
     assert all(result.execution_id in state["final_answer"] for result in state["test_results"])
     assert "Verified outcomes:" not in state["final_answer"]

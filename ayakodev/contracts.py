@@ -2,7 +2,7 @@
 
 import operator
 from enum import Enum
-from typing import Annotated, Self, TypedDict
+from typing import Annotated, Literal, Self, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -74,6 +74,9 @@ class AgentState(TypedDict):
     fault_config: FaultConfig
     selected_tests: list[str]
     test_results: Annotated[list[TestResult], operator.add]
+    current_round_results: list[TestResult]
     evidence_check: EvidenceCheckResult | None
+    regression_passed: bool
+    verdict: Literal["PASSED", "FAILED", "DEGRADED"]
     final_answer: str
     retry_count: int
