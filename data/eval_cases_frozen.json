@@ -1,0 +1,62 @@
+[
+  {
+    "case_id": "frozen-01-gesture",
+    "query": "验证手势 JSON 桩可运行。",
+    "expected_test_ids": ["stub.gesture_json"],
+    "fault_type": "NONE",
+    "notes": "基础桩资产。"
+  },
+  {
+    "case_id": "frozen-02-smoke",
+    "query": "执行 AyakoCat 初始化模块冒烟。",
+    "expected_test_ids": ["ayakocat.smoke.initialization"],
+    "fault_type": "NONE",
+    "notes": "模块级冒烟资产。"
+  },
+  {
+    "case_id": "frozen-03-core-tick",
+    "query": "验证 AyakoCat 状态快照推进。",
+    "expected_test_ids": ["ayakocat.initialization.core_tick"],
+    "fault_type": "NONE",
+    "notes": "核心状态单测。"
+  },
+  {
+    "case_id": "frozen-04-config",
+    "query": "验证 AyakoCat 默认配置及错误值校验。",
+    "expected_test_ids": ["ayakocat.initialization.config_defaults"],
+    "fault_type": "NONE",
+    "notes": "配置单测。"
+  },
+  {
+    "case_id": "frozen-05-timeout",
+    "query": "检查手势桩执行超时后的回归判定。",
+    "expected_test_ids": ["stub.gesture_json"],
+    "fault_type": "TIMEOUT",
+    "notes": "故障注入样例；超时秒数由执行阶段配置。"
+  },
+  {
+    "case_id": "frozen-06-test-failed",
+    "query": "检查初始化测试失败后的回归判定。",
+    "expected_test_ids": ["ayakocat.initialization.core_tick"],
+    "fault_type": "TEST_FAILED",
+    "notes": "故障注入样例。"
+  },
+  {
+    "case_id": "frozen-07-bad-json",
+    "query": "检查手势桩输出损坏 JSON 后的证据拒绝。",
+    "expected_test_ids": ["stub.gesture_json"],
+    "fault_type": "BAD_JSON",
+    "notes": "故障注入样例。"
+  },
+  {
+    "case_id": "frozen-08-combined",
+    "query": "联合检查手势桩、状态快照与默认配置。",
+    "expected_test_ids": [
+      "stub.gesture_json",
+      "ayakocat.initialization.core_tick",
+      "ayakocat.initialization.config_defaults"
+    ],
+    "fault_type": "NONE",
+    "notes": "多测试选择样例。"
+  }
+]

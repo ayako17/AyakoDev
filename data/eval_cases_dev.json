@@ -1,0 +1,30 @@
+[
+  {
+    "case_id": "dev-gesture-json",
+    "query": "验证固定手势 JSON 桩输出。",
+    "expected_test_ids": ["stub.gesture_json"],
+    "fault_type": "NONE",
+    "notes": "开发期最小 JSON 资产。"
+  },
+  {
+    "case_id": "dev-cat-smoke",
+    "query": "运行 AyakoCat 初始化模块冒烟测试。",
+    "expected_test_ids": ["ayakocat.smoke.initialization"],
+    "fault_type": "NONE",
+    "notes": "模块内包含两项现有 unittest。"
+  },
+  {
+    "case_id": "dev-core-tick",
+    "query": "检查 AyakoCat 首次 tick 是否生成新状态快照。",
+    "expected_test_ids": ["ayakocat.initialization.core_tick"],
+    "fault_type": "NONE",
+    "notes": "单项初始化冒烟。"
+  },
+  {
+    "case_id": "dev-config-validation",
+    "query": "检查 AyakoCat 默认配置和错误配置校验。",
+    "expected_test_ids": ["ayakocat.initialization.config_defaults"],
+    "fault_type": "NONE",
+    "notes": "单项配置测试。"
+  }
+]

@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "entries": [
+    {
+      "test_id": "stub.gesture_json",
+      "title": "固定手势 JSON 桩",
+      "runner_kind": "script",
+      "target": "tests/fixtures/gesture_stub.py",
+      "capabilities": ["gesture", "json", "smoke"],
+      "keywords": ["手势", "桩", "JSON", "gesture"],
+      "tags": ["ayakodev", "stub"],
+      "enabled": true
+    },
+    {
+      "test_id": "ayakocat.smoke.initialization",
+      "title": "AyakoCat 初始化模块冒烟测试",
+      "runner_kind": "unittest",
+      "target": "tests.test_initialization",
+      "capabilities": ["initialization", "smoke", "config"],
+      "keywords": ["AyakoCat", "初始化", "冒烟", "smoke"],
+      "tags": ["ayakocat", "module"],
+      "enabled": true
+    },
+    {
+      "test_id": "ayakocat.initialization.core_tick",
+      "title": "AyakoCat 状态快照初始化",
+      "runner_kind": "unittest",
+      "target": "tests.test_initialization.InitializationTests.test_core_tick_is_new_snapshot",
+      "capabilities": ["initialization", "state", "smoke"],
+      "keywords": ["AyakoCat", "tick", "状态", "快照"],
+      "tags": ["ayakocat", "unit"],
+      "enabled": true
+    },
+    {
+      "test_id": "ayakocat.initialization.config_defaults",
+      "title": "AyakoCat 默认配置与校验",
+      "runner_kind": "unittest",
+      "target": "tests.test_initialization.InitializationTests.test_config_defaults_and_validation",
+      "capabilities": ["initialization", "config", "validation"],
+      "keywords": ["AyakoCat", "配置", "默认值", "校验"],
+      "tags": ["ayakocat", "unit"],
+      "enabled": true
+    }
+  ]
+}
