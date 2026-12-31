@@ -9,6 +9,7 @@ from ayakodev.bootstrap import build_app
 from ayakodev.cat_adapter import BAD_JSON_MARKER
 from ayakodev.contracts import FaultConfig, FaultType, TestStatus as StatusEnum
 from ayakodev.graph import DEFAULT_TEST_ID, run_request
+from ayakodev.selector import SelectionResult
 from ayakodev.test_registry import (
     TestEntry as RegistryEntry,
     TestRegistry as RegistryModel,
@@ -226,3 +227,73 @@ def test_frozen_timeout_case_runs_with_explicit_timeout() -> None:
     assert (response.json()["verdict"], response.json()["regression_passed"]) == (
         "FAILED", False,
     )
+
+
+def test_natural_language_query_selects_registered_stub() -> None:
+    state = run_request(
+        "验证固定手势 JSON 桩输出。",
+        FaultConfig(fault_type=FaultType.NONE),
+        cat_python=sys.executable,
+        repo_root=ROOT,
+    )
+    assert state["selected_tests"] == [DEFAULT_TEST_ID]
+    assert (state["verdict"], state["regression_passed"]) == ("PASSED", True)
+
+
+def test_unmatched_query_degrades_without_execution() -> None:
+    query = "quantum banana orbit"
+    state = run_request(
+        query, FaultConfig(fault_type=FaultType.NONE),
+        selected_tests=[], cat_python=sys.executable, repo_root=ROOT,
+    )
+    assert state["selected_tests"] == []
+    assert state["test_results"] == []
+    assert state["evidence_check"].reason.startswith("test selection returned no matches")
+    assert (state["verdict"], state["regression_passed"], state["retry_count"]) == (
+        "DEGRADED", False, 0,
+    )
+
+    with TestClient(build_app(sys.executable, ROOT)) as client:
+        response = client.post(
+            "/run", json={"user_query": query, "fault_config": {"fault_type": "NONE"}}
+        )
+    assert response.status_code == 200
+    assert response.json()["selected_tests"] == []
+    assert response.json()["regression_passed"] is False
+
+
+def test_injected_selector_is_whitelisted_and_explicit_ids_bypass_it() -> None:
+    class InjectedSelector:
+        def __init__(self, test_ids: list[str]) -> None:
+            self.test_ids = test_ids
+            self.queries: list[str] = []
+
+        def select(self, query: str) -> SelectionResult:
+            self.queries.append(query)
+            return SelectionResult(self.test_ids, "injected selection")
+
+    selector = InjectedSelector([DEFAULT_TEST_ID])
+    state = run_request(
+        "arbitrary request", FaultConfig(fault_type=FaultType.NONE),
+        selected_tests=[], cat_python=sys.executable, repo_root=ROOT, selector=selector,
+    )
+    assert selector.queries == ["arbitrary request"]
+    assert (state["verdict"], state["regression_passed"]) == ("PASSED", True)
+
+    selected_explicitly = run_request(
+        "arbitrary request", FaultConfig(fault_type=FaultType.NONE),
+        selected_tests=[DEFAULT_TEST_ID], cat_python=sys.executable, repo_root=ROOT,
+        selector=selector,
+    )
+    assert selector.queries == ["arbitrary request"]
+    assert selected_explicitly["selected_tests"] == [DEFAULT_TEST_ID]
+    assert selected_explicitly["regression_passed"] is True
+
+    unregistered = InjectedSelector(["unregistered.test"])
+    rejected = run_request(
+        "arbitrary request", FaultConfig(fault_type=FaultType.NONE),
+        selected_tests=[], cat_python=sys.executable, repo_root=ROOT, selector=unregistered,
+    )
+    assert rejected["test_results"] == []
+    assert rejected["evidence_check"].missing_or_mismatched == ["unregistered.test"]
+    assert (rejected["verdict"], rejected["regression_passed"]) == ("DEGRADED", False)

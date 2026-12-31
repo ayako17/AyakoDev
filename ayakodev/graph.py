@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from .cat_adapter import CatSubprocessAdapter
 from .contracts import AgentState, EvidenceCheckResult, FaultConfig, FaultType, TestResult, TestStatus
 from .evidence_validator import EvidenceValidator
+from .selector import RuleBasedTestSelector, TestSelector
 from .test_registry import TestRegistry, load_test_registry
 
 
@@ -58,12 +59,14 @@ def build_graph(
     *,
     max_retries: int = 1,
     registry: TestRegistry | None = None,
+    selector: TestSelector | None = None,
 ):
     """Compile a graph whose retry budget and adapter belong to this invocation."""
     if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
         raise ValueError("max_retries must be a non-negative integer")
 
     active_registry = registry if registry is not None else load_test_registry(DEFAULT_REGISTRY_PATH)
+    active_selector = selector if selector is not None else RuleBasedTestSelector(active_registry)
     adapter = CatSubprocessAdapter(cat_python, repo_root)
 
     def rejected(test_ids: list[str], reason: str) -> dict:
@@ -78,7 +81,20 @@ def build_graph(
         }
 
     def select_tests(state: AgentState) -> dict:
-        candidates = state["selected_tests"] or [DEFAULT_TEST_ID]
+        if state["selected_tests"]:
+            candidates = state["selected_tests"]
+            explanation = "explicit test IDs"
+        else:
+            selection = active_selector.select(state["user_query"])
+            candidates, explanation = selection
+        if not candidates:
+            return {
+                "selected_tests": [],
+                "evidence_check": EvidenceCheckResult(
+                    is_valid=False,
+                    reason=f"test selection returned no matches: {explanation}",
+                ),
+            }
         allowed = active_registry.filter_allowed(candidates)
         denied = list(dict.fromkeys(test_id for test_id in candidates if test_id not in allowed))
         if denied:
@@ -222,11 +238,14 @@ def run_request(
     repo_root: str | Path | None = None,
     max_retries: int = 1,
     registry: TestRegistry | None = None,
+    selector: TestSelector | None = None,
 ) -> AgentState:
     """Run one request with an explicit fault config and return its full state."""
     root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[1]
     python = cat_python if cat_python is not None else sys.executable
-    graph = build_graph(python, root, max_retries=max_retries, registry=registry)
+    graph = build_graph(
+        python, root, max_retries=max_retries, registry=registry, selector=selector
+    )
     initial: AgentState = {
         "request_id": request_id or str(uuid4()),
         "user_query": user_query,
