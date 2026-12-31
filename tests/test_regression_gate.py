@@ -173,7 +173,7 @@ def test_api_http_200_exposes_degraded_machine_verdict() -> None:
 
 
 def test_multi_test_failure_never_passes() -> None:
-    failing_id = "synthetic.second.test"
+    failing_id = "ayakocat.initialization.core_tick"
     state = run_request(
         "check",
         FaultConfig(fault_type=FaultType.TEST_FAILED, target_test_id=failing_id),

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .contracts import FaultConfig
 from .graph import run_request
+from .test_registry import TestRegistry
 
 
 class RunRequest(BaseModel):
@@ -23,6 +24,7 @@ def build_app(
     repo_root: str | Path | None = None,
     *,
     max_retries: int = 1,
+    registry: TestRegistry | None = None,
 ) -> FastAPI:
     app = FastAPI()
 
@@ -40,6 +42,7 @@ def build_app(
             cat_python=cat_python,
             repo_root=repo_root,
             max_retries=max_retries,
+            registry=registry,
         )
 
     return app

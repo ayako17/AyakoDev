@@ -1,19 +1,23 @@
 """Minimal test execution graph with an evidence gate and bounded retries."""
 
 from collections import Counter
+import math
 import sys
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
+from pydantic import ValidationError
 
 from .cat_adapter import CatSubprocessAdapter
-from .contracts import AgentState, EvidenceCheckResult, FaultConfig, TestResult, TestStatus
+from .contracts import AgentState, EvidenceCheckResult, FaultConfig, FaultType, TestResult, TestStatus
 from .evidence_validator import EvidenceValidator
+from .test_registry import TestRegistry, load_test_registry
 
 
-DEFAULT_TEST_ID = "tests/fixtures/gesture_stub.py"
+DEFAULT_TEST_ID = "stub.gesture_json"
+DEFAULT_REGISTRY_PATH = Path(__file__).resolve().parents[1] / "data" / "test_registry.json"
 
 
 def evaluate_regression(
@@ -53,22 +57,82 @@ def build_graph(
     repo_root: str | Path,
     *,
     max_retries: int = 1,
+    registry: TestRegistry | None = None,
 ):
     """Compile a graph whose retry budget and adapter belong to this invocation."""
     if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
         raise ValueError("max_retries must be a non-negative integer")
 
+    active_registry = registry if registry is not None else load_test_registry(DEFAULT_REGISTRY_PATH)
     adapter = CatSubprocessAdapter(cat_python, repo_root)
 
+    def rejected(test_ids: list[str], reason: str) -> dict:
+        return {
+            "test_results": [],
+            "current_round_results": [],
+            "evidence_check": EvidenceCheckResult(
+                is_valid=False,
+                missing_or_mismatched=test_ids,
+                reason=reason,
+            ),
+        }
+
     def select_tests(state: AgentState) -> dict:
-        return {"selected_tests": state["selected_tests"] or [DEFAULT_TEST_ID]}
+        candidates = state["selected_tests"] or [DEFAULT_TEST_ID]
+        allowed = active_registry.filter_allowed(candidates)
+        denied = list(dict.fromkeys(test_id for test_id in candidates if test_id not in allowed))
+        if denied:
+            return {
+                "selected_tests": allowed,
+                "evidence_check": EvidenceCheckResult(
+                    is_valid=False,
+                    missing_or_mismatched=denied,
+                    reason="test selection rejected by registry",
+                ),
+            }
+        return {"selected_tests": allowed, "evidence_check": None}
 
     def execute_tests(state: AgentState) -> dict:
-        results = [
-            adapter.run_test(test_id, state["fault_config"])
-            for test_id in state["selected_tests"]
+        entries = [active_registry.get(test_id) for test_id in state["selected_tests"]]
+        denied = [
+            test_id
+            for test_id, entry in zip(state["selected_tests"], entries)
+            if entry is None or not entry.enabled
         ]
-        return {"test_results": results, "current_round_results": results}
+        if denied:
+            return rejected(denied, "test execution rejected by registry")
+
+        try:
+            fault = FaultConfig.model_validate(state["fault_config"].model_dump(mode="python"))
+        except (AttributeError, ValidationError):
+            return rejected([], "invalid FaultConfig")
+        if fault.fault_type is FaultType.TIMEOUT and (
+            fault.timeout_seconds is None or not math.isfinite(fault.timeout_seconds)
+        ):
+            return rejected([], "invalid FaultConfig")
+        if fault.target_test_id is not None:
+            target_entry = active_registry.get(fault.target_test_id)
+            if target_entry is None or not target_entry.enabled:
+                return rejected([fault.target_test_id], "fault target rejected by registry")
+
+        results: list[TestResult] = []
+        for entry in entries:
+            if entry is None:
+                return rejected([], "test execution rejected by registry")
+            call_fault = fault
+            if fault.target_test_id == entry.test_id:
+                call_fault = FaultConfig.model_validate({
+                    **fault.model_dump(mode="python"), "target_test_id": entry.target,
+                })
+            result = adapter.run_test(entry.target, call_fault)
+            results.append(TestResult.model_validate({
+                **result.model_dump(mode="python"), "test_id": entry.test_id,
+            }))
+        return {
+            "test_results": results,
+            "current_round_results": results,
+            "evidence_check": None,
+        }
 
     def validate_evidence(state: AgentState) -> dict:
         current_results = state["current_round_results"]
@@ -127,6 +191,12 @@ def build_graph(
             return "retry_or_fallback"
         return "synthesize_report"
 
+    def route_after_selection(state: AgentState) -> str:
+        return "synthesize_report" if state["evidence_check"] is not None else "execute_tests"
+
+    def route_after_execution(state: AgentState) -> str:
+        return "synthesize_report" if state["evidence_check"] is not None else "validate_evidence"
+
     builder = StateGraph(AgentState)
     builder.add_node("select_tests", select_tests)
     builder.add_node("execute_tests", execute_tests)
@@ -134,8 +204,8 @@ def build_graph(
     builder.add_node("retry_or_fallback", retry_or_fallback)
     builder.add_node("synthesize_report", synthesize_report)
     builder.add_edge(START, "select_tests")
-    builder.add_edge("select_tests", "execute_tests")
-    builder.add_edge("execute_tests", "validate_evidence")
+    builder.add_conditional_edges("select_tests", route_after_selection)
+    builder.add_conditional_edges("execute_tests", route_after_execution)
     builder.add_conditional_edges("validate_evidence", route_after_validation)
     builder.add_edge("retry_or_fallback", "execute_tests")
     builder.add_edge("synthesize_report", END)
@@ -151,11 +221,12 @@ def run_request(
     cat_python: str | Path | None = None,
     repo_root: str | Path | None = None,
     max_retries: int = 1,
+    registry: TestRegistry | None = None,
 ) -> AgentState:
     """Run one request with an explicit fault config and return its full state."""
     root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[1]
     python = cat_python if cat_python is not None else sys.executable
-    graph = build_graph(python, root, max_retries=max_retries)
+    graph = build_graph(python, root, max_retries=max_retries, registry=registry)
     initial: AgentState = {
         "request_id": request_id or str(uuid4()),
         "user_query": user_query,
